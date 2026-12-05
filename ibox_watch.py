@@ -1,0 +1,407 @@
+# -*- coding: utf-8 -*-
+"""
+iBox 公告实时监控 · 微信推送
+- 轮询官方公告（明文接口，无需登录）
+- 识别新公告 → 解析涉及藏品与角色（目标/耗材）
+- 推送到微信（WxPusher）
+- 状态落盘去重，失败自动重试
+用法:
+    python ibox_watch.py            # 正常跑一轮
+    python ibox_watch.py --init     # 只建基线，不推送
+    python ibox_watch.py --test     # 发一条测试消息
+"""
+import json, os, sys, time, re, ssl, html as H, urllib.request, urllib.error
+from datetime import datetime, timezone, timedelta
+
+CST = timezone(timedelta(hours=8))
+BASE = os.path.dirname(os.path.abspath(__file__))
+STATE_FILE = os.path.join(BASE, 'state.json')
+LOG_FILE = os.path.join(BASE, 'watch.log')
+
+LIST_URL = ('https://sail-api.ibox.art/api-public-service/announcements'
+            '?categoryId=-1&pageNo=1&pageSize=20')
+DETAIL_URL = 'https://sail-api.ibox.art/api-public-service/announcements/uuid/{uuid}'
+WX_URL = 'https://wxpusher.zjiecode.com/api/send/message'
+
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+CTX = ssl.create_default_context()
+CTX.check_hostname = False
+CTX.verify_mode = ssl.CERT_NONE
+
+# 公告类型 → 推送优先级
+P0 = ('合成公告', '空投公告')          # 直接影响藏品供需
+P1 = ('活动公告', '上新公告', '权益公告')
+P2 = ('寄售公告', '平台公告', '实物资产专区', '鉴赏专区')
+
+TAG = {
+    '合成公告': ('🔥', '#c0392b'),
+    '空投公告': ('🎁', '#c0392b'),
+    '活动公告': ('📣', '#d35400'),
+    '上新公告': ('🆕', '#2980b9'),
+    '权益公告': ('💎', '#8e44ad'),
+    '寄售公告': ('📌', '#7f8c8d'),
+    '平台公告': ('⚙️', '#7f8c8d'),
+}
+
+
+def log(msg):
+    line = f'[{datetime.now(CST).strftime("%m-%d %H:%M:%S")}] {msg}'
+    print(line, flush=True)
+    try:
+        with open(LOG_FILE, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass
+
+
+def http_get(url, retries=3):
+    last = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={
+                'Accept': 'application/json',
+                'User-Agent': UA,
+                'Referer': 'https://announcement.ibox.art/',
+            })
+            with urllib.request.urlopen(req, timeout=25, context=CTX) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as e:
+            last = e
+            if i < retries - 1:
+                time.sleep(2 * (i + 1))
+    raise last
+
+
+def http_post_json(url, payload, retries=3):
+    data = json.dumps(payload).encode('utf-8')
+    last = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, data=data,
+                                         headers={'Content-Type': 'application/json',
+                                                  'User-Agent': UA})
+            with urllib.request.urlopen(req, timeout=20, context=CTX) as r:
+                return json.loads(r.read().decode('utf-8'))
+        except Exception as e:
+            last = e
+            if i < retries - 1:
+                time.sleep(2 * (i + 1))
+    raise last
+
+
+def strip_html(h):
+    if not h:
+        return ''
+    h = re.sub(r'<br\s*/?>', '\n', h)
+    h = re.sub(r'</p>|</div>|</tr>|</li>', '\n', h)
+    h = re.sub(r'</td>|</th>', ' | ', h)
+    h = re.sub(r'<[^>]+>', '', h)
+    t = H.unescape(h).replace('\u00a0', ' ').replace('\u3000', ' ')
+    t = re.sub(r'[ \t]+', ' ', t)
+    return re.sub(r'\n\s*\n+', '\n', t).strip()
+
+
+def cat_of(title):
+    m = re.search(r'【iBox([^】]+)】', title or '')
+    return m.group(1) if m else '公告'
+
+
+SUFFIX = re.compile(r'(空投资格卡|优先购资格卡|优先抢资格卡|合成资格卡|资格卡)$')
+
+
+def norm_coin(c):
+    """规范化单个藏品名：去掉 *N 数量、＋ 拼接、资格卡后缀"""
+    c = re.split(r'[＋+]', c)[0]
+    c = re.split(r'[*×]', c)[0].strip()
+    c = SUFFIX.sub('', c).strip()
+    return c
+
+
+def coins(text):
+    """提取《》内名称，拆分多藏品、去数量与后缀，去重保序"""
+    out, seen = [], set()
+    for raw in re.findall(r'《([^》]{1,80})》', text or ''):
+        for part in re.split(r'[＋+]', raw):
+            c = norm_coin(part)
+            if c and 1 < len(c) <= 30 and c not in seen:
+                seen.add(c)
+                out.append(c)
+    return out
+
+
+def parse_targets_materials(body):
+    """从正文提取 合成目标 / 合成材料 段落"""
+    targets, materials = [], []
+    for ch in re.split(r'通道[一二三四五六七八九十]', body):
+        mt = re.search(r'合成目标[：:](.{0,400}?)合成材料[：:]', ch, re.S)
+        mm = re.search(r'合成材料[：:](.{0,500}?)(合成时间|最大合成数量|合成资格|注[：:]|$)', ch, re.S)
+        if mt:
+            targets += coins(mt.group(1))
+        if mm:
+            materials += coins(mm.group(1))
+    def uniq(xs):
+        o, s = [], set()
+        for x in xs:
+            if x not in s:
+                s.add(x); o.append(x)
+        return o
+    return uniq(targets), uniq(materials)
+
+
+def build_item(ann):
+    """把一条公告变成推送条目"""
+    title = ann.get('title') or ''
+    cat = cat_of(title)
+    uuid = ann.get('uuid') or ''
+    body = ''
+    targets, materials = [], []
+    if cat in ('合成公告', '活动公告', '空投公告', '上新公告', '权益公告'):
+        try:
+            d = http_get(DETAIL_URL.format(uuid=uuid))
+            body = strip_html((d.get('data') or {}).get('content') or '')
+            targets, materials = parse_targets_materials(body)
+        except Exception as e:
+            log(f'详情失败 {uuid[:8]} {e}')
+
+    all_coins = coins(title) + coins(body[:1500])
+    seen, uniq_all = set(), []
+    for c in all_coins:
+        if c not in seen:
+            seen.add(c); uniq_all.append(c)
+
+    return {
+        'id': ann.get('id'), 'uuid': uuid, 'title': title, 'cat': cat,
+        'time': ann.get('createdAt'), 'targets': targets,
+        'materials': materials, 'coins': uniq_all,
+    }
+
+
+def fmt_item(it, max_coins=8):
+    icon, color = TAG.get(it['cat'], ('📄', '#555'))
+    t = it['title'].replace('【iBox' + it['cat'] + '】', '').strip()
+    lines = [f'<p style="margin:8px 0 3px"><b style="color:{color}">{icon} [{it["cat"]}]</b> '
+             f'<b>{H.escape(t[:80])}</b></p>']
+
+    if it['targets']:
+        s = '、'.join(it['targets'][:5])
+        lines.append(f'<p style="margin:2px 0;font-size:13px">🎯 合成目标：<b style="color:#c0392b">{H.escape(s)}</b></p>')
+    if it['materials']:
+        s = '、'.join(it['materials'][:6])
+        extra = f' 等{len(it["materials"])}种' if len(it['materials']) > 6 else ''
+        lines.append(f'<p style="margin:2px 0;font-size:13px">🧱 耗材：{H.escape(s)}{extra}</p>')
+    if not it['targets'] and not it['materials'] and it['coins']:
+        s = '、'.join(it['coins'][:max_coins])
+        extra = f' 等{len(it["coins"])}个' if len(it['coins']) > max_coins else ''
+        lines.append(f'<p style="margin:2px 0;font-size:13px">涉及：{H.escape(s)}{extra}</p>')
+    lines.append(f'<p style="margin:2px 0;font-size:11px;color:#999">{(it["time"] or "")[5:16]}</p>')
+    return ''.join(lines)
+
+
+def push(content, summary, token, uid):
+    payload = {
+        'appToken': token,
+        'content': content,
+        'summary': summary[:90],
+        'contentType': 3,
+        'uids': [uid],
+        'url': 'https://announcement.ibox.art/',
+    }
+    resp = http_post_json(WX_URL, payload)
+    code = resp.get('code')
+    bad = None
+    for d in (resp.get('data') or []):
+        if isinstance(d, dict) and d.get('code') not in (1000, None):
+            bad = d
+            break
+    if code == 1000 and not bad:
+        return True, 'ok'
+    msg = (bad or {}).get('status') or str(resp.get('msg') or resp)
+    return False, msg
+
+
+STATE_BRANCH = 'ibox-state'
+STATE_PATH = 'state.json'
+
+
+def _gh(method, path, body=None):
+    tok = os.environ.get('GH_TOKEN', '').strip()
+    repo = os.environ.get('GITHUB_REPOSITORY', '').strip()
+    if not tok or not repo:
+        return None
+    url = 'https://api.github.com/repos/%s/%s' % (repo, path)
+    data = json.dumps(body).encode() if body else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        'Authorization': 'Bearer ' + tok,
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'ibox-watch',
+        'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=25, context=CTX) as r:
+            return json.loads(r.read().decode())
+    except Exception as e:
+        log(f'gh {method} {path} 失败: {e}')
+        return None
+
+
+def remote_pull():
+    """从 ibox-state 分支拉共享状态（双线路去重）"""
+    d = _gh('GET', f'contents/{STATE_PATH}?ref={STATE_BRANCH}')
+    if not d or 'content' not in d:
+        return None
+    import base64
+    try:
+        raw = base64.b64decode(d['content']).decode('utf-8')
+        st = json.loads(raw)
+        st['_sha'] = d.get('sha')
+        return st
+    except Exception:
+        return None
+
+
+def remote_push(st):
+    import base64
+    body = {k: v for k, v in st.items() if not k.startswith('_')}
+    payload = {
+        'message': f"state {datetime.now(CST).strftime('%m-%d %H:%M')}",
+        'content': base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode(),
+        'branch': STATE_BRANCH,
+    }
+    if st.get('_sha'):
+        payload['sha'] = st['_sha']
+    d = _gh('PUT', f'contents/{STATE_PATH}', payload)
+    return bool(d)
+
+
+def load_state():
+    st = remote_pull()
+    if st is None and os.path.exists(STATE_FILE):
+        try:
+            st = json.load(open(STATE_FILE, encoding='utf-8'))
+        except Exception:
+            st = None
+    return st or {'last_id': 0, 'pushed': [], 'fail_streak': 0, 'last_ok': None}
+
+
+def save_state(st):
+    st['pushed'] = st.get('pushed', [])[-400:]
+    json.dump({k: v for k, v in st.items() if not k.startswith('_')},
+              open(STATE_FILE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    if os.environ.get('GH_TOKEN') and os.environ.get('GITHUB_REPOSITORY'):
+        remote_push(st)
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else ''
+    token = (os.environ.get('IBOX_WX_TOKEN') or '').strip()
+    uid = (os.environ.get('IBOX_WX_UID') or '').strip()
+    if not token or not uid:
+        # 本地回退：复用熬鹰的推送凭证
+        try:
+            c = json.load(open(r'C:\Users\stitch\WorkBuddyPro\ayao_notifier\wxconf.json', encoding='utf-8'))
+            token = token or (c.get('appToken') or '')
+            uid = uid or (c.get('uid') or '')
+        except Exception:
+            pass
+    if not token or not uid:
+        log('缺少 WxPusher 凭证'); sys.exit(2)
+
+    st = load_state()
+
+    if mode == '--test':
+        ok, msg = push(
+            '<div style="font-family:sans-serif"><h3 style="color:#c0392b;margin:0 0 8px">iBox 公告监控 · 连通测试</h3>'
+            '<p>如果你收到这条，说明推送通道正常。</p>'
+            f'<p style="color:#999;font-size:12px">{datetime.now(CST).strftime("%m-%d %H:%M:%S")}</p></div>',
+            'iBox 公告监控 测试', token, uid)
+        log(f'测试推送 {"成功" if ok else "失败: " + msg}')
+        return 0 if ok else 1
+
+    try:
+        d = http_get(LIST_URL)
+    except Exception as e:
+        st['fail_streak'] = st.get('fail_streak', 0) + 1
+        save_state(st)
+        log(f'拉取公告失败({st["fail_streak"]}): {e}')
+        if st['fail_streak'] >= 6:
+            push('<div style="font-family:sans-serif"><h3 style="color:#c0392b">⚠️ iBox 公告监控异常</h3>'
+                 f'<p>已连续 {st["fail_streak"]} 次拉不到公告接口。</p>'
+                 f'<p style="color:#999;font-size:12px">{datetime.now(CST).strftime("%m-%d %H:%M")}</p></div>',
+                 'iBox 监控异常', token, uid)
+            st['fail_streak'] = 0
+            save_state(st)
+        return 1
+
+    lst = ((d.get('data') or {}).get('list')) or []
+    if not lst:
+        log('公告列表为空'); return 1
+
+    newest = max(x.get('id') or 0 for x in lst)
+    last_id = st.get('last_id') or 0
+
+    if mode == '--init' or last_id == 0:
+        st['last_id'] = newest
+        st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
+        st['fail_streak'] = 0
+        save_state(st)
+        log(f'已建基线 last_id={newest}（{len(lst)} 条，不推送历史）')
+        return 0
+
+    fresh = [x for x in lst if (x.get('id') or 0) > last_id]
+    fresh.sort(key=lambda x: x.get('id') or 0)
+    log(f'新公告 {len(fresh)} 条 (last_id={last_id} → {newest})')
+
+    if not fresh:
+        st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
+        st['fail_streak'] = 0
+        save_state(st)
+        return 0
+
+    items = []
+    for a in fresh:
+        try:
+            items.append(build_item(a))
+        except Exception as e:
+            log(f'解析失败 id={a.get("id")}: {e}')
+        time.sleep(0.8)   # 控制请求频率，避免 429
+
+    # 排序：P0 优先
+    def prio(it):
+        if it['cat'] in P0: return 0
+        if it['cat'] in P1: return 1
+        return 2
+    items.sort(key=prio)
+
+    # 分批推送，每批最多 6 条，保证不截断
+    BATCH = 6
+    ok_all = True
+    for i in range(0, len(items), BATCH):
+        chunk = items[i:i + BATCH]
+        head = (f'<div style="font-family:sans-serif"><h3 style="color:#c0392b;margin:0 0 6px">'
+                f'🔔 iBox 新公告 {len(items)} 条'
+                f'{"（" + str(i // BATCH + 1) + "/" + str((len(items) - 1) // BATCH + 1) + "）" if len(items) > BATCH else ""}'
+                f'</h3>')
+        body = ''.join(fmt_item(it) for it in chunk)
+        tail = (f'<p style="color:#aaa;font-size:11px;margin-top:10px">'
+                f'{datetime.now(CST).strftime("%m-%d %H:%M")} · 公告原文见 announcement.ibox.art</p></div>')
+        ok, msg = push(head + body + tail, f'iBox 新公告 {len(items)} 条', token, uid)
+        if ok:
+            st['pushed'] = (st.get('pushed') or []) + [it['id'] for it in chunk]
+            log(f'推送成功 {len(chunk)} 条')
+        else:
+            ok_all = False
+            log(f'推送失败: {msg}')
+        time.sleep(1.5)
+
+    if ok_all:
+        st['last_id'] = newest
+        st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
+        st['fail_streak'] = 0
+    else:
+        # 推送失败不推进 last_id，下一轮自动重试（不丢包）
+        log('推送未全部成功，last_id 不推进，下轮重试')
+    save_state(st)
+    return 0 if ok_all else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

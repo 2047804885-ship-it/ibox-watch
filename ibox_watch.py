@@ -25,6 +25,16 @@ WX_URL = 'https://wxpusher.zjiecode.com/api/send/message'
 
 SEG = {}
 WATCH = {}
+POOL = set()
+
+def load_pool():
+    global POOL
+    try:
+        p = os.path.join(BASE, 'fruit_pool.json')
+        if os.path.exists(p):
+            POOL = set(json.load(open(p, encoding='utf-8')))
+    except Exception:
+        POOL = set()
 
 def load_watch():
     global WATCH
@@ -45,6 +55,16 @@ def load_seg():
     except Exception:
         SEG = {}
 WATCH = {}
+POOL = set()
+
+def load_pool():
+    global POOL
+    try:
+        p = os.path.join(BASE, 'fruit_pool.json')
+        if os.path.exists(p):
+            POOL = set(json.load(open(p, encoding='utf-8')))
+    except Exception:
+        POOL = set()
 
 def load_watch():
     global WATCH
@@ -208,10 +228,41 @@ def build_item(ann):
     }
 
 
+FRUIT_KW = ('小羊&', '蜜桃迎春', '红心芭乐', '起飞的苹果', '震惊樱桃', '香蕉迎春',
+            '狩猎女神', '心想事橙', '疯狂水果', '疯狂的水果', '赛博龙', '赛博羊')
+
+
+def in_pool(it):
+    """这条公告是否涉及「疯狂的水果&小羊」区的藏品"""
+    if not POOL:
+        return True
+    title = it['title'] or ''
+    if it['cat'] == '平台公告':
+        return ('疯狂的水果' in title) or ('小羊' in title) or ('分区' in title)
+    names = set(it['coins']) | set(it['targets']) | set(it['materials'])
+    if names & POOL:
+        return True
+    # 兜底：名字带区内特征（池子未收录的新品）
+    for n in names:
+        if any(k in n for k in FRUIT_KW):
+            return True
+    return any(k in title for k in ('疯狂的水果', '疯狂的果盘'))
+
+
+def pool_coins(it):
+    """只保留池内的藏品名"""
+    if not POOL:
+        return it['coins']
+    return [c for c in it['coins'] if c in POOL]
+
+
 def fmt_item(it, max_coins=8):
     icon, color = TAG.get(it['cat'], ('📄', '#555'))
     t = it['title'].replace('【iBox' + it['cat'] + '】', '').strip()
-    lines = [f'<p style="margin:8px 0 3px"><b style="color:{color}">{icon} [{it["cat"]}]</b> '
+    hit = [c for c in (set(it['targets']) | set(it['materials']) | set(it['coins'])) if c in POOL]
+    badge = ('<span style="background:rgba(46,189,133,.15);color:#2ebd85;border:1px solid rgba(46,189,133,.35);'
+             'border-radius:3px;font-size:10.5px;padding:0 4px;margin-right:4px">区内</span>') if hit else ''
+    lines = [f'<p style="margin:8px 0 3px">{badge}<b style="color:{color}">{icon} [{it["cat"]}]</b> '
              f'<b>{H.escape(t[:80])}</b></p>']
 
     def seg_tag(c):
@@ -351,6 +402,7 @@ def main():
 
     load_seg()
     load_watch()
+    load_pool()
     st = load_state()
 
     if mode == '--test':
@@ -409,6 +461,18 @@ def main():
         except Exception as e:
             log(f'解析失败 id={a.get("id")}: {e}')
         time.sleep(0.8)   # 控制请求频率，避免 429
+
+    # 只留涉及区内的
+    before = len(items)
+    items = [x for x in items if in_pool(x)]
+    log(f'区内过滤：{before} → {len(items)} 条')
+    if not items:
+        st['last_id'] = newest
+        st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
+        st['fail_streak'] = 0
+        save_state(st)
+        log('本轮无区内公告，静默跳过')
+        return 0
 
     # 排序：P0 优先
     def prio(it):

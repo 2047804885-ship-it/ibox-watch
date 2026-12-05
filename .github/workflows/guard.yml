@@ -1,0 +1,30 @@
+name: iBox Guard
+
+on:
+  schedule:
+    # 每 15 分钟错开检查：主监控是否还在跑
+    - cron: '8,23,38,53 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ibox-guard
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Guard
+        env:
+          GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python guard.py

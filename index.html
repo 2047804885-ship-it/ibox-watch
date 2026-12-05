@@ -16,7 +16,9 @@ h1{font-size:20px;font-weight:600}
 h2{font-size:14px;font-weight:600;margin:24px 0 4px;padding-left:9px;border-left:3px solid #f6465d;display:flex;gap:10px;align-items:baseline}
 h2 span{font-weight:400;font-size:11.5px;color:#5f6b7a}
 .lead{color:#8b949e;font-size:12px;margin:0 0 12px 12px;line-height:1.7}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
+table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:620px}
+td:first-child,th:first-child{white-space:nowrap}
+.tbl{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:8px}
 th{text-align:left;color:#7d8590;font-weight:500;padding:9px 8px;border-bottom:1px solid #1f2632;white-space:nowrap;cursor:pointer;user-select:none}
 th:hover{color:#e6edf3}
 td{padding:9px 8px;border-bottom:1px solid #151b24}
@@ -47,7 +49,7 @@ tr:hover td{background:#11161e}
 <header>
   <h1>iBox 活动筹码雷达</h1>
   <span class="sub">看谁被公告点名，而不是看谁便宜</span>
-  <div class="live"><span class="dot"></span>2026-12-05 17:40</div>
+  <div class="live"><span class="dot"></span>2026-12-05 17:42</div>
 </header>
 
 <div class="kpis">
@@ -58,34 +60,34 @@ tr:hover td{background:#11161e}
 
 <h2>一、成本倒挂榜 <span>用「公告发布当天的材料价」算的合成成本 vs 现在卖多少钱</span></h2>
 <div class="lead">成本 = 这条藏品合成公告里每样材料在<b>公告当天</b>的智探收盘价 × 份数，逐项加总。「≥」表示还有材料（多为 300凤羽兑换卡）在二级市场没有报价，真实成本更高。<b>现价低于成本 = 当时合成出来的人全部亏损，市场已经杀到成本线以下。</b></div>
-<table>
+<div class="tbl"><table>
 <thead><tr>
   <th>藏品</th><th class="num">合成成本</th><th class="num">现价</th><th class="num">偏离</th>
   <th class="num">发行量</th><th>公告日</th><th>成本构成</th>
 </tr></thead>
 <tbody id="tb0"></tbody>
-</table>
+</table></div>
 
 <h2>二、疯狂的水果&amp;小羊 <span>12 个在册藏品 · 按被公告引用次数排</span></h2>
 <div class="lead">引用 = 这条藏品被写进合成公告的次数（作目标 + 作耗材）。次数越多，说明平台这一轮越依赖它，买盘越持续。24H 是智探快照。</div>
-<table>
+<div class="tbl"><div class="tbl"><table>
 <thead><tr>
   <th>藏品</th><th class="num">现价</th><th class="num">发行量</th>
   <th class="num">作目标</th><th class="num">作耗材</th><th class="num">合计</th>
   <th class="num">24H</th><th>最近被点名</th><th>分区动作</th>
 </tr></thead>
 <tbody id="tb1"></tbody>
-</table>
+</table></div>
 
 <h2>三、全平台被点名最多的 30 个 <span>跨集合 · 这轮活动的燃料池</span></h2>
 <div class="lead">不管它属于哪个区，被反复写进公告的就是硬通货。低发行量 + 高引用 = 弹性最大的那一类。</div>
-<table>
+<div class="tbl"><div class="tbl"><table>
 <thead><tr>
   <th>藏品</th><th class="num">现价</th><th class="num">发行量</th>
   <th class="num">合计引用</th><th class="num">24H</th><th>最近被点名</th><th>分区动作</th>
 </tr></thead>
 <tbody id="tb2"></tbody>
-</table>
+</table></div>
 
 <div class="note">
 <b>口径（这次改了什么）</b><br>

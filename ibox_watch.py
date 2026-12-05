@@ -23,6 +23,18 @@ LIST_URL = ('https://sail-api.ibox.art/api-public-service/announcements'
 DETAIL_URL = 'https://sail-api.ibox.art/api-public-service/announcements/uuid/{uuid}'
 WX_URL = 'https://wxpusher.zjiecode.com/api/send/message'
 
+SEG = {}
+SEG_SHORT = {'疯狂的水果&小羊': '水果&小羊', 'BoBo新世界': 'BoBo', '金月': '金月'}
+
+def load_seg():
+    global SEG
+    try:
+        p = os.path.join(BASE, 'seg_map.json')
+        if os.path.exists(p):
+            SEG = json.load(open(p, encoding='utf-8'))
+    except Exception:
+        SEG = {}
+
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 CTX = ssl.create_default_context()
 CTX.check_hostname = False
@@ -182,13 +194,17 @@ def fmt_item(it, max_coins=8):
     lines = [f'<p style="margin:8px 0 3px"><b style="color:{color}">{icon} [{it["cat"]}]</b> '
              f'<b>{H.escape(t[:80])}</b></p>']
 
+    def seg_tag(c):
+        v = SEG.get(c)
+        return f'<span style="color:#8b949e;font-size:11px">·{SEG_SHORT.get(v, v)}</span>' if v else ''
+
     if it['targets']:
-        s = '、'.join(it['targets'][:5])
-        lines.append(f'<p style="margin:2px 0;font-size:13px">🎯 合成目标：<b style="color:#c0392b">{H.escape(s)}</b></p>')
+        s = '、'.join(H.escape(c) + seg_tag(c) for c in it['targets'][:5])
+        lines.append(f'<p style="margin:2px 0;font-size:13px">🎯 合成目标：<b style="color:#c0392b">{s}</b></p>')
     if it['materials']:
-        s = '、'.join(it['materials'][:6])
+        s = '、'.join(H.escape(c) + seg_tag(c) for c in it['materials'][:6])
         extra = f' 等{len(it["materials"])}种' if len(it['materials']) > 6 else ''
-        lines.append(f'<p style="margin:2px 0;font-size:13px">🧱 耗材：{H.escape(s)}{extra}</p>')
+        lines.append(f'<p style="margin:2px 0;font-size:13px">🧱 耗材：{s}{extra}</p>')
     if not it['targets'] and not it['materials'] and it['coins']:
         s = '、'.join(it['coins'][:max_coins])
         extra = f' 等{len(it["coins"])}个' if len(it['coins']) > max_coins else ''
@@ -305,6 +321,7 @@ def main():
     if not token or not uid:
         log('缺少 WxPusher 凭证'); sys.exit(2)
 
+    load_seg()
     st = load_state()
 
     if mode == '--test':

@@ -2,8 +2,8 @@ name: iBox Watch
 
 on:
   schedule:
-    # 每 10 分钟一次，错开整点（UTC，对 10 分钟粒度无影响）
-    - cron: '3,13,23,33,43,53 * * * *'
+    # 只作为"链断了"的重启器：每 30 分钟一次
+    - cron: '3,33 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -17,11 +17,12 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +43,13 @@ jobs:
           else
             python ibox_watch.py
           fi
+
+      - name: Chain next round
+        if: success() && github.event.inputs.mode == ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python chain.py
 
       - name: Report state
         if: always()

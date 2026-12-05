@@ -1,0 +1,50 @@
+name: iBox Watch
+
+on:
+  schedule:
+    # 每 10 分钟一次，错开整点（UTC，对 10 分钟粒度无影响）
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'init 建基线 / test 发测试 / 留空正常跑'
+        required: false
+        default: ''
+
+concurrency:
+  group: ibox-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run iBox watch
+        env:
+          IBOX_WX_TOKEN: ${{ secrets.IBOX_WX_TOKEN }}
+          IBOX_WX_UID: ${{ secrets.IBOX_WX_UID }}
+          GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -n "$MODE" ]; then
+            python ibox_watch.py --$MODE
+          else
+            python ibox_watch.py
+          fi
+
+      - name: Report state
+        if: always()
+        run: |
+          echo "--- state ---"
+          cat state.json 2>/dev/null || echo "(no local state)"

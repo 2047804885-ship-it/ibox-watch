@@ -24,6 +24,16 @@ DETAIL_URL = 'https://sail-api.ibox.art/api-public-service/announcements/uuid/{u
 WX_URL = 'https://wxpusher.zjiecode.com/api/send/message'
 
 SEG = {}
+WATCH = {}
+
+def load_watch():
+    global WATCH
+    try:
+        p = os.path.join(BASE, 'watchlist.json')
+        if os.path.exists(p):
+            WATCH = json.load(open(p, encoding='utf-8'))
+    except Exception:
+        WATCH = {}
 SEG_SHORT = {'疯狂的水果&小羊': '水果&小羊', 'BoBo新世界': 'BoBo', '金月': '金月'}
 
 def load_seg():
@@ -34,6 +44,16 @@ def load_seg():
             SEG = json.load(open(p, encoding='utf-8'))
     except Exception:
         SEG = {}
+WATCH = {}
+
+def load_watch():
+    global WATCH
+    try:
+        p = os.path.join(BASE, 'watchlist.json')
+        if os.path.exists(p):
+            WATCH = json.load(open(p, encoding='utf-8'))
+    except Exception:
+        WATCH = {}
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 CTX = ssl.create_default_context()
@@ -195,8 +215,16 @@ def fmt_item(it, max_coins=8):
              f'<b>{H.escape(t[:80])}</b></p>']
 
     def seg_tag(c):
+        parts = []
         v = SEG.get(c)
-        return f'<span style="color:#8b949e;font-size:11px">·{SEG_SHORT.get(v, v)}</span>' if v else ''
+        if v:
+            parts.append(f'<span style="color:#8b949e;font-size:11px">·{SEG_SHORT.get(v, v)}</span>')
+        w = WATCH.get(c)
+        if w:
+            parts.append(f'<span style="background:rgba(246,70,93,.18);color:#f6465d;'
+                         f'border:1px solid rgba(246,70,93,.4);border-radius:3px;'
+                         f'font-size:10.5px;padding:0 4px;margin-left:3px">{w["tag"]}</span>')
+        return ''.join(parts)
 
     if it['targets']:
         s = '、'.join(H.escape(c) + seg_tag(c) for c in it['targets'][:5])
@@ -322,6 +350,7 @@ def main():
         log('缺少 WxPusher 凭证'); sys.exit(2)
 
     load_seg()
+    load_watch()
     st = load_state()
 
     if mode == '--test':

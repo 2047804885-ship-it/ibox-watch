@@ -1,0 +1,30 @@
+name: iBox Heartbeat
+
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ibox-heartbeat
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Heartbeat check
+        env:
+          IBOX_WX_TOKEN: ${{ secrets.IBOX_WX_TOKEN }}
+          IBOX_WX_UID: ${{ secrets.IBOX_WX_UID }}
+          GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python heartbeat.py

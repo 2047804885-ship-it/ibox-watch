@@ -248,7 +248,7 @@ def push(content, summary, token, uid):
         'summary': summary[:90],
         'contentType': 3,
         'uids': [uid],
-        'url': 'https://announcement.ibox.art/',
+        'url': 'https://2047804885-ship-it.github.io/ibox-watch/',
     }
     resp = http_post_json(WX_URL, payload)
     code = resp.get('code')

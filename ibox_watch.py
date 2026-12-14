@@ -45,6 +45,19 @@ def load_watch():
     except Exception:
         WATCH = {}
 SEG_SHORT = {'疯狂的水果&小羊': '水果&小羊', 'BoBo新世界': 'BoBo', '金月': '金月'}
+ZONE = {}
+
+
+def load_zone():
+    """集合 → 区 映射（12-04 起只有 收官之战/潜力/后续活动区）"""
+    global ZONE
+    try:
+        p = os.path.join(BASE, 'zone_map.json')
+        if os.path.exists(p):
+            raw = json.load(open(p, encoding='utf-8'))
+            ZONE = {k: v for k, v in raw.items() if not k.startswith('_')}
+    except Exception:
+        ZONE = {}
 
 def load_seg():
     global SEG
@@ -290,7 +303,9 @@ def fmt_item(it, max_coins=8):
         parts = []
         v = SEG.get(c)
         if v:
-            parts.append(f'<span style="color:#8b949e;font-size:11px">·{SEG_SHORT.get(v, v)}</span>')
+            z = ZONE.get(v)
+            label = SEG_SHORT.get(v, v) + (('·' + z) if z and z != '收官之战' else '')
+            parts.append(f'<span style="color:#8b949e;font-size:11px">·{label}</span>')
         w = WATCH.get(c)
         if w:
             parts.append(f'<span style="background:rgba(246,70,93,.18);color:#f6465d;'
@@ -429,6 +444,7 @@ def main():
         log('缺少 WxPusher 凭证'); sys.exit(2)
 
     load_seg()
+    load_zone()
     load_watch()
     load_pool()
     st = load_state()

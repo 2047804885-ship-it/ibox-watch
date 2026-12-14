@@ -1,9 +1,10 @@
 name: iBox Guard
+# 降频 12-14：每 15 分钟 → 每 30 分钟（ibox 30 分钟一轮，错开 15 分钟检查足够）
 
 on:
   schedule:
     # 每 15 分钟错开检查：主监控是否还在跑
-    - cron: '8,23,38,53 * * * *'
+    - cron: '18,48 * * * *'
   workflow_dispatch:
 
 concurrency:

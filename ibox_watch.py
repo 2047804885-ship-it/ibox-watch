@@ -225,28 +225,46 @@ def build_item(ann):
         'id': ann.get('id'), 'uuid': uuid, 'title': title, 'cat': cat,
         'time': ann.get('createdAt'), 'targets': targets,
         'materials': materials, 'coins': uniq_all,
+        'zones': zones_in({'title': title, 'body': body}),
+        'structural': is_structural({'title': title}),
     }
 
 
 FRUIT_KW = ('小羊&', '蜜桃迎春', '红心芭乐', '起飞的苹果', '震惊樱桃', '香蕉迎春',
             '狩猎女神', '心想事橙', '疯狂水果', '疯狂的水果', '赛博龙', '赛博羊')
 
+# ===== 12-04 官方口径：活动市场最终只保留 3 个核心区 =====
+# 「收官之战」= 原恐龙抗狼 + 骏盛；「潜力」= 原鉴赏市场/潜龙聚财/艺数文资/懂球帝；「后续活动区」= 活动结束藏品
+ZONES = ('收官之战', '潜力', '后续活动区')
+# 分区/集合变更：「移入集合「XX」」「移入「XX」」「并入「XX」」
+MOVE_PAT = re.compile(r'(?:移入|进入|并入|合并至|平移至|加入)[^。\n]{0,15}?[「【]([^」】]{2,20})[」】]')
+# 撤销/新建板块这类结构性公告，优先级最高
+STRUCT_KW = ('分区', '板块', '集合', '专辑', '更名', '合并', '撤销', '平移')
+
+
+def zones_in(it):
+    """提取这条公告涉及的分区/集合变更名称"""
+    t = (it['title'] or '') + '\n' + (it.get('body') or '')
+    out, seen = [], set()
+    for m in MOVE_PAT.finditer(t):
+        z = m.group(1).strip()
+        if z and z not in seen and len(z) <= 20:
+            seen.add(z)
+            out.append(z)
+    return out
+
+
+def is_structural(it):
+    """是不是板块/集合结构调整公告（这类最影响"哪个区有机会"）"""
+    t = it['title'] or ''
+    return ('分区' in t or '板块' in t) and any(k in t for k in STRUCT_KW)
+
 
 def in_pool(it):
-    """这条公告是否涉及「疯狂的水果&小羊」区的藏品"""
-    if not POOL:
-        return True
-    title = it['title'] or ''
-    if it['cat'] == '平台公告':
-        return ('疯狂的水果' in title) or ('小羊' in title) or ('分区' in title)
-    names = set(it['coins']) | set(it['targets']) | set(it['materials'])
-    if names & POOL:
-        return True
-    # 兜底：名字带区内特征（池子未收录的新品）
-    for n in names:
-        if any(k in n for k in FRUIT_KW):
-            return True
-    return any(k in title for k in ('疯狂的水果', '疯狂的果盘'))
+    """全量监控：iBox 活动市场所有区域都推。
+    12-04 起官方只保留 收官之战 / 潜力 / 后续活动区 三区，
+    其下集合（疯狂的水果&小羊、金月、BoBo新世界、懂球帝…）全部覆盖。"""
+    return True
 
 
 def pool_coins(it):
@@ -259,9 +277,12 @@ def pool_coins(it):
 def fmt_item(it, max_coins=8):
     icon, color = TAG.get(it['cat'], ('📄', '#555'))
     t = it['title'].replace('【iBox' + it['cat'] + '】', '').strip()
-    hit = [c for c in (set(it['targets']) | set(it['materials']) | set(it['coins'])) if c in POOL]
-    badge = ('<span style="background:rgba(46,189,133,.15);color:#2ebd85;border:1px solid rgba(46,189,133,.35);'
-             'border-radius:3px;font-size:10.5px;padding:0 4px;margin-right:4px">区内</span>') if hit else ''
+    # 板块/分区结构性调整 → 最高优先级标记
+    badge = ''
+    if it.get('structural'):
+        badge = ('<span style="background:rgba(192,57,43,.15);color:#c0392b;'
+                 'border:1px solid rgba(192,57,43,.4);border-radius:3px;'
+                 'font-size:10.5px;padding:0 4px;margin-right:4px;font-weight:700">⚡分区调整</span>')
     lines = [f'<p style="margin:8px 0 3px">{badge}<b style="color:{color}">{icon} [{it["cat"]}]</b> '
              f'<b>{H.escape(t[:80])}</b></p>']
 
@@ -276,6 +297,13 @@ def fmt_item(it, max_coins=8):
                          f'border:1px solid rgba(246,70,93,.4);border-radius:3px;'
                          f'font-size:10.5px;padding:0 4px;margin-left:3px">{w["tag"]}</span>')
         return ''.join(parts)
+
+    # 分区/集合归属变更（「移入XX」）
+    zs = it.get('zones') or []
+    if zs:
+        s = '、'.join(H.escape(z) for z in zs[:6])
+        extra = f' 等{len(zs)}个' if len(zs) > 6 else ''
+        lines.append(f'<p style="margin:2px 0;font-size:13px">🗂 涉及集合：<b style="color:#8e44ad">{s}{extra}</b></p>')
 
     if it['targets']:
         s = '、'.join(H.escape(c) + seg_tag(c) for c in it['targets'][:5])
@@ -462,10 +490,10 @@ def main():
             log(f'解析失败 id={a.get("id")}: {e}')
         time.sleep(0.8)   # 控制请求频率，避免 429
 
-    # 只留涉及区内的
+    # 全量监控：所有区域（收官之战 / 潜力 / 后续活动区）的公告都推
     before = len(items)
     items = [x for x in items if in_pool(x)]
-    log(f'区内过滤：{before} → {len(items)} 条')
+    log(f'全区域：{before} → {len(items)} 条（不过滤）')
     if not items:
         st['last_id'] = newest
         st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
@@ -474,11 +502,12 @@ def main():
         log('本轮无区内公告，静默跳过')
         return 0
 
-    # 排序：P0 优先
+    # 排序：板块/分区调整 > P0 合成类 > P1 活动/上新 > 其他
     def prio(it):
-        if it['cat'] in P0: return 0
-        if it['cat'] in P1: return 1
-        return 2
+        if it.get('structural'): return 0
+        if it['cat'] in P0: return 1
+        if it['cat'] in P1: return 2
+        return 3
     items.sort(key=prio)
 
     # 分批推送，每批最多 6 条，保证不截断

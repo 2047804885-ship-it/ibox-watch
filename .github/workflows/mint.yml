@@ -1,0 +1,49 @@
+name: iBox Mint (新铸造)
+
+# 新铸造监控：字典外的藏品名一旦出现 → 立刻推送
+# 与 iBox Watch（全区公告）互补：Watch 推所有公告，Mint 只推"新名字"
+# 独立 concurrency group，不与其他线路互锁
+
+on:
+  schedule:
+    # 每小时 1 次（新铸造是低频事件，1 小时足够）
+    - cron: '7 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'init 建基线 / test 发测试 / 留空正常跑'
+        required: false
+        default: ''
+
+concurrency:
+  group: ibox-mint
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run mint watch
+        env:
+          IBOX_WX_TOKEN: ${{ secrets.IBOX_WX_TOKEN }}
+          IBOX_WX_UID: ${{ secrets.IBOX_WX_UID }}
+          GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -n "$MODE" ]; then
+            python mint_watch.py --$MODE
+          else
+            python mint_watch.py
+          fi

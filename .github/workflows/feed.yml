@@ -1,0 +1,50 @@
+name: iBox Feed (公告上线即推)
+
+# 公告监控 · 秒级线路
+#   - 每 2 分钟拉第 1 页第 1 条（pageSize=3），只比 id
+#   - id 变大才拉正文、才推送 → 平时零额外请求、零噪音
+#   - 独立 concurrency group，与 mint / watch / ayao 互不干扰
+
+on:
+  schedule:
+    # 每 2 分钟一次（避开整分，减少与其它线路撞点）
+    - cron: '1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31,33,35,37,39,41,43,45,47,49,51,53,55,57,59 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'init 建基线 / test 发测试 / 留空正常跑'
+        required: false
+        default: ''
+
+concurrency:
+  group: ibox-feed
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run feed watch
+        env:
+          IBOX_WX_TOKEN: ${{ secrets.IBOX_WX_TOKEN }}
+          IBOX_WX_UID: ${{ secrets.IBOX_WX_UID }}
+          GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -n "$MODE" ]; then
+            python feed_watch.py --$MODE
+          else
+            python feed_watch.py
+          fi

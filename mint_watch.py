@@ -447,14 +447,38 @@ def main():
         log(f'已建基线 last_id={newest}，字典新增 {added} → {len(known)}（不推送历史）')
         return 0
 
+    # 只推「新铸造」：不再把今天之前隔了很久的旧公告当成新发现
+    # （用户明确：不推已经发出的公告，比人平台还慢）。只看「最近 3 小时内发布」的公告里的新名字。
+    import datetime as _dt
+    _now = _dt.datetime.now(CST)
     fresh = [x for x in lst if (x.get('id') or 0) > last_id]
     fresh.sort(key=lambda x: x.get('id') or 0)
-    log(f'新公告 {len(fresh)} 条 (last_id={last_id} → {newest})')
-
+    # 过滤：只看发布时间在最近 3 小时内的公告
+    def _pub(a):
+        # 公告列表里实际字段是 createdAt（'2026-12-15 15:16:02'，北京时间字符串）
+        t = a.get('createdAt') or a.get('publishTime') or a.get('publish_time') or a.get('createTime') or 0
+        try:
+            if isinstance(t, str) and len(t) >= 19:
+                return _dt.datetime.strptime(t[:19], '%Y-%m-%d %H:%M:%S').replace(tzinfo=CST)
+            if isinstance(t, (int, float)) and t > 0:
+                if t > 10**12: t = t / 1000
+                return _dt.datetime.fromtimestamp(t, CST)
+        except Exception:
+            pass
+        return None
+    fresh_in = []
+    for a in fresh:
+        pt = _pub(a)
+        if pt is None or (_now - pt) <= _dt.timedelta(hours=3):
+            fresh_in.append(a)
+    log(f'新公告 {len(fresh)} 条 (last_id={last_id} → {newest})，其中 3 小时内发布的 {len(fresh_in)} 条')
+    fresh = fresh_in
     if not fresh:
+        # 3 小时内没有新公告（或全是旧公告的补扫）：跳过本轮，不推送、不重扫
         st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
         st['fail_streak'] = 0
         save_json(STATE_FILE, st)
+        log('本轮 3 小时内无新公告，静默')
         return 0
 
     # 逐条解析，找新名字

@@ -90,6 +90,7 @@ def strip_html(h):
 
 
 def _gh(method, path, body=None):
+    """path 为仓库内相对路径（如 feed_state.json），内部负责拼接 contents 前缀。"""
     repo = os.environ.get('GITHUB_REPOSITORY', '')
     tok = os.environ.get('GH_TOKEN', '')
     if not repo or not tok:
@@ -119,7 +120,7 @@ def _gh(method, path, body=None):
 
 
 def remote_pull(path):
-    j = _gh('GET', f'repos/{os.environ.get("GITHUB_REPOSITORY","")}/contents/{path}?ref={STATE_BRANCH}')
+    j = _gh('GET', f'{path}?ref={STATE_BRANCH}')
     if not j or 'content' not in j:
         return None
     try:
@@ -132,7 +133,7 @@ def remote_pull(path):
 
 def remote_push(path, obj):
     import base64
-    old = _gh('GET', f'repos/{os.environ.get("GITHUB_REPOSITORY","")}/contents/{path}?ref={STATE_BRANCH}')
+    old = _gh('GET', f'{path}?ref={STATE_BRANCH}')
     body = {
         'message': f'chore: update {path}',
         'content': base64.b64encode(json.dumps(obj, ensure_ascii=False, indent=1).encode('utf-8')).decode('ascii'),
@@ -140,7 +141,7 @@ def remote_push(path, obj):
     }
     if old and old.get('sha'):
         body['sha'] = old['sha']
-    r = _gh('PUT', f'repos/{os.environ.get("GITHUB_REPOSITORY","")}/contents/{path}', body)
+    r = _gh('PUT', path, body)
     return bool(r)
 
 
@@ -170,8 +171,16 @@ def main():
         print('缺少 WxPusher 凭证'); return 2
 
     st = load_state()
-    if not st.get('last_id'):
+    if st.get('last_id'):
+        # 本地有游标：云端优先（云端才是多实例共享的真相），云端拿不到才用本地
+        remote_st = remote_pull(R_STATE_PATH)
+        if remote_st and remote_st.get('last_id'):
+            st = remote_st
+    else:
         st = remote_pull(R_STATE_PATH) or {}
+    if not st.get('last_id'):
+        print(f'[state] 本地/云端均无游标 GITHUB_REPOSITORY={bool(os.environ.get("GITHUB_REPOSITORY"))} '
+              f'GH_TOKEN={bool(os.environ.get("GH_TOKEN"))}', flush=True)
 
     if mode == '--test':
         ok, msg = push(
@@ -223,6 +232,11 @@ def main():
     if newest <= last_id:
         st['last_id'] = newest
         json.dump(st, open(STATE_FILE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        if not DRY and os.environ.get('GITHUB_REPOSITORY') and os.environ.get('GH_TOKEN'):
+            if remote_push(R_STATE_PATH, st):
+                print(f'[{now()}] 心跳已写回 last_ok={st["last_ok"]} last_id={newest}', flush=True)
+            else:
+                print(f'[{now()}] 心跳写回失败', flush=True)
         return 0
 
     fresh = [x for x in lst if (x.get('id') or 0) > last_id]

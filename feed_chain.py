@@ -9,6 +9,7 @@ import json, os, sys, time, urllib.request
 
 REPO = os.environ.get('GITHUB_REPOSITORY', '')
 TOK = os.environ.get('GH_TOKEN', '').strip()
+MY_RUN_ID = os.environ.get('GITHUB_RUN_ID', '').strip()
 H = {'Authorization': 'Bearer ' + TOK, 'Accept': 'application/vnd.github+json',
      'User-Agent': 'feed-chain', 'Content-Type': 'application/json'}
 WF = 'feed.yml'
@@ -30,12 +31,15 @@ def main():
     # 等到距下一轮约 8 分钟（本轮已耗时 ~30 秒）
     time.sleep(450)
 
-    # 如果已有排队/在跑的，就不重复拉
+    # 如果已有「别人」排队/在跑的，就不重复拉
+    # ⚠️ 必须排除自己这条 run（此刻它仍是 in_progress，否则永远误判成已有下一轮）
     try:
-        runs = api('GET', f'/repos/{REPO}/actions/workflows/{WF}/runs?per_page=3')
-        for r in (runs.get('workflow_runs') or [])[:2]:
+        runs = api('GET', f'/repos/{REPO}/actions/workflows/{WF}/runs?per_page=5')
+        for r in (runs.get('workflow_runs') or []):
+            if MY_RUN_ID and str(r.get('id')) == MY_RUN_ID:
+                continue
             if r.get('status') in ('queued', 'in_progress'):
-                print('next run already exists, skip chain')
+                print('next run already exists, skip chain', r.get('id'))
                 return 0
     except Exception as e:
         print('check failed:', e)

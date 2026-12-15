@@ -50,6 +50,13 @@ jobs:
             python feed_watch.py
           fi
 
+      - name: Chain next round
+        if: success() && github.event.inputs.mode == ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python feed_chain.py
+
       - name: Report state
         if: always()
         run: |

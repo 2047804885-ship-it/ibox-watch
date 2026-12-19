@@ -82,6 +82,105 @@ def push(content, summary, token, uid):
     return False, 'retry exhausted'
 
 
+
+# ===== 材料标黄解析（内联，云端无外部依赖） =====
+NAME_RE = r'《([^》]{1,40})》'
+BAD_MAT = re.compile(r'(空投资格卡|资格卡|兑换卡|活动卡|权益卡|成交均价|元$|ID[:：])')
+
+def _valid_name(n):
+    return bool(n) and len(n) <= 20 and not BAD_MAT.search(n)
+
+def parse_materials(body, title=''):
+    """返回 {'target':[...], 'material':[...], 'channels':[{'target':..,'material':[..]}]}"""
+    t = re.sub(r'</(p|li|div|ul|ol|tr|h\d)>', '\n', body or '')
+    t = re.sub(r'<br\s*/?>', '\n', t)
+    t = re.sub(r'<[^>]+>', '', t)
+    t = H.unescape(t).replace('\u00a0', ' ').replace('\u3000', ' ')
+    lines = [x.strip() for x in t.split('\n') if x.strip()]
+    target, material, channels = [], [], []
+    cur, state = None, None
+    STOP = re.compile(r'^(合成时间|快照时间|最大|注[:：]|藏品介绍|合成资格|官方|iBox链盒|亲爱的|您好|[一二三四五六七八九十]、|▲|⭐)')
+    def fresh(): return {'target': [], 'material': []}
+    for l in lines:
+        if re.match(r'^通道[一二三四五六七八九十\d]', l):
+            if cur and (cur['target'] or cur['material']): channels.append(cur)
+            cur, state = fresh(), None
+            continue
+        if re.search(r'(成交均价|成交价格|所涉及各藏品)', l):
+            state = None; continue
+        if re.search(r'(合成目标|目标藏品)[:：]', l):
+            rest = re.split(r'(?:合成目标|目标藏品)[:：]', l, maxsplit=1)[-1]
+            names = [n for n in re.findall(NAME_RE, rest) if _valid_name(n)]
+            if names:
+                target += names
+                if cur: cur['target'] += names
+                state = None; continue
+            state = 'target'; continue
+        if re.search(r'(合成材料|所需材料|消耗材料)[:：]', l):
+            rest = re.split(r'(?:合成材料|所需材料|消耗材料)[:：]', l, maxsplit=1)[-1]
+            names = [n for n in re.findall(NAME_RE, rest) if _valid_name(n)]
+            if names:
+                material += names
+                if cur: cur['material'] += names
+            state = 'material'
+            if cur is None: cur = fresh()
+            continue
+        if re.match(r'^合成资格', l):
+            state = 'skip'; continue
+        if STOP.match(l):
+            state = None; continue
+        if state == 'material' and '《' in l and not BAD_MAT.search(l):
+            names = [n for n in re.findall(NAME_RE, l) if _valid_name(n)]
+            material += names
+            if cur: cur['material'] += names
+            continue
+        if state == 'target' and '《' in l and not BAD_MAT.search(l):
+            names = [n for n in re.findall(NAME_RE, l) if _valid_name(n)]
+            target += names
+            if cur: cur['target'] += names
+            continue
+        for m in re.finditer(r'(每消耗|消耗藏品|消耗)\s*藏品?\s*《([^》]{1,20})》', l):
+            n = m.group(2)
+            if _valid_name(n) and n not in material:
+                material.append(n)
+                if cur: cur['material'].append(n)
+    if cur and (cur['target'] or cur['material']): channels.append(cur)
+    if not target:
+        for n in re.findall(NAME_RE, title or ''):
+            if _valid_name(n) and '全新藏品' in title:
+                target.append(n); break
+    def uniq(seq):
+        out=[]
+        for x in seq:
+            if x not in out: out.append(x)
+        return out
+    return {'target': uniq(target), 'material': uniq(material), 'channels': channels}
+
+def yel(n):
+    return '<span style="background-color:#FFFF00;color:#000;font-weight:bold">《%s》</span>' % H.escape(n)
+
+def material_html(parsed):
+    """生成材料标黄区块"""
+    if not parsed['material'] and not parsed['target']:
+        return ''
+    out = []
+    chans = parsed.get('channels') or []
+    if len(chans) > 1:
+        for idx, ch in enumerate(chans, 1):
+            if not ch['material'] and not ch['target']: continue
+            seg = '<p style="margin:4px 0;font-size:13px"><b>【通道%d】</b>' % idx
+            if ch['target']: seg += ' 目标：' + '、'.join(yel(n) for n in ch['target'])
+            if ch['material']:
+                seg += '<br><span style="color:#c0392b">材料：</span>' + '、'.join(yel(n) for n in ch['material'])
+            seg += '</p>'
+            out.append(seg)
+    else:
+        if parsed['target']:
+            out.append('<p style="margin:4px 0;font-size:13px"><b>合成目标：</b>%s</p>' % '、'.join(yel(n) for n in parsed['target']))
+        if parsed['material']:
+            out.append('<p style="margin:4px 0;font-size:13px"><b style="color:#c0392b">合成材料（标黄）：</b>%s</p>' % '、'.join(yel(n) for n in parsed['material']))
+    return ''.join(out)
+
 def strip_html(h):
     t = re.sub(r'</(p|li|div|ul|ol|tr|h\d)>', '\n', h or '')
     t = re.sub(r'<br\s*/?>', '\n', t)
@@ -253,6 +352,7 @@ def main():
             txt = strip_html(body)
             txt = re.sub(r'\n{2,}', '\n', txt).strip()
             a['_text'] = txt[:220]
+            a['_body'] = body  # 保留完整正文供材料解析
         except Exception as e:
             print(f'正文拉取失败 id={a.get("id")}: {e}', flush=True)
 
@@ -274,6 +374,7 @@ def main():
             f'<p style="margin:0;font-size:13px;color:#555">'
             f'<span style="background:#fdecea;color:#c0392b;padding:1px 6px;border-radius:3px">{H.escape(cat)}</span>'
             f'&nbsp; 发布于 {H.escape(created)}</p>'
+            + material_html(parse_materials(a.get('_body') or '', title))
             + (f'<p style="margin:8px 0 0;font-size:13px;color:#333;white-space:pre-wrap">{H.escape(a.get("_text") or "")}</p>'
                if a.get('_text') else '')
             + f'<p style="margin:10px 0 0;font-size:13px;color:#333">'

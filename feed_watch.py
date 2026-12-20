@@ -40,6 +40,9 @@ HDR = {
     'User-Agent': UA,
     'Accept': 'application/json, text/plain, */*',
     'Accept-Language': 'zh-CN,zh;q=0.9',
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-site',
 }
 CTX = ssl.create_default_context()
 CTX.check_hostname = False
@@ -52,15 +55,22 @@ def now():
 
 def http_get(url, retries=3):
     last = None
+    # 403 时用一组备用头（去掉 Origin/Sec-Fetch，模拟普通请求）
+    alt = {'Referer': 'https://announcement.ibox.art/', 'User-Agent': UA,
+           'Accept': 'application/json, text/plain, */*'}
     for i in range(retries):
-        try:
-            req = urllib.request.Request(url, headers=HDR)
-            with urllib.request.urlopen(req, timeout=20, context=CTX) as r:
-                return json.loads(r.read().decode('utf-8'))
-        except Exception as e:
-            last = e
-            code = getattr(e, 'code', None)
-            time.sleep(12 if code == 429 else 3 * (i + 1))
+        for hdr in (HDR, alt):
+            try:
+                req = urllib.request.Request(url, headers=hdr)
+                with urllib.request.urlopen(req, timeout=20, context=CTX) as r:
+                    return json.loads(r.read().decode('utf-8'))
+            except Exception as e:
+                last = e
+                code = getattr(e, 'code', None)
+                if code == 403:
+                    continue  # 换下一组头
+                time.sleep(12 if code == 429 else 3)
+        time.sleep(4 * (i + 1))
     raise last
 
 

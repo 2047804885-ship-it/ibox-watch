@@ -51,7 +51,7 @@ jobs:
           fi
 
       - name: Chain next round
-        if: success() && github.event.inputs.mode == ''
+        if: always() && github.event.inputs.mode == ''
         env:
           GH_TOKEN: ${{ secrets.GH_STATE_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}

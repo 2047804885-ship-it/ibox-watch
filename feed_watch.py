@@ -294,21 +294,13 @@ def main():
               f'GH_TOKEN={bool(os.environ.get("GH_TOKEN"))}', flush=True)
 
     if mode == '--test':
-        # 顺便探测 iBox 接口在本 runner 出口是否可达
-        probe = '未知'
-        try:
-            pd = http_get(LIST_URL)
-            top = (pd.get('data') or {}).get('list') or []
-            probe = '✅ 通！最新公告id=%s' % (max(x.get('id') or 0 for x in top) if top else '空')
-        except Exception as e:
-            probe = '❌ 不通：%s' % str(e)[:80]
         ok, msg = push(
             '<div style="font-family:sans-serif"><h3 style="color:#c0392b;margin:0 0 8px">'
-            'iBox 公告 · 上线即推（线路诊断）</h3>'
-            f'<p><b>接口探测：{H.escape(probe)}</b></p>'
-            f'<p>runner={H.escape(os.environ.get("RUNNER_OS","?"))} · {now()}</p></div>',
-            'iBox 线路诊断 ' + probe[:30], token, uid)
-        print(f'诊断探针={probe} 推送={"成功" if ok else "失败: "+msg}')
+            'iBox 公告 · 上线即推</h3>'
+            '<p>收到说明这条线路通了。<br>以后 iBox 公告一上线就推到你手机。</p>'
+            f'<p style="color:#999;font-size:12px">{now()}</p></div>',
+            'iBox 公告 上线即推 测试', token, uid)
+        print(f'测试推送 {"成功" if ok else "失败: " + msg}')
         return 0 if ok else 1
 
     try:

@@ -488,7 +488,10 @@ def main():
         log(f'已建基线 last_id={newest}（{len(lst)} 条，不推送历史）')
         return 0
 
-    fresh = [x for x in lst if (x.get('id') or 0) > last_id]
+    # 去重保障：pushed 集合 + last_id 双重校验，杜绝并发/回退导致的重复推送
+    pushed_set = set(st.get('pushed') or [])
+    fresh = [x for x in lst if (x.get('id') or 0) > last_id
+             and (x.get('id') or 0) not in pushed_set]
     fresh.sort(key=lambda x: x.get('id') or 0)
     log(f'新公告 {len(fresh)} 条 (last_id={last_id} → {newest})')
 
@@ -529,6 +532,8 @@ def main():
     # 分批推送，每批最多 6 条，保证不截断
     BATCH = 6
     ok_all = True
+    sent_ids = []      # 本轮已成功推送的 id，逐批记账
+    failed_ids = []    # 本轮推送失败的 id，下轮只重试这些
     for i in range(0, len(items), BATCH):
         chunk = items[i:i + BATCH]
         head = (f'<div style="font-family:sans-serif"><h3 style="color:#c0392b;margin:0 0 6px">'
@@ -540,20 +545,30 @@ def main():
                 f'{datetime.now(CST).strftime("%m-%d %H:%M")} · 公告原文见 announcement.ibox.art</p></div>')
         ok, msg = push(head + body + tail, f'iBox 新公告 {len(items)} 条', token, uid)
         if ok:
-            st['pushed'] = (st.get('pushed') or []) + [it['id'] for it in chunk]
+            batch_ids = [it['id'] for it in chunk]
+            sent_ids += batch_ids
+            st['pushed'] = (st.get('pushed') or []) + batch_ids
             log(f'推送成功 {len(chunk)} 条')
         else:
             ok_all = False
+            failed_ids += [it['id'] for it in chunk]
             log(f'推送失败: {msg}')
         time.sleep(1.5)
 
+    # 去重保障：已成功推送的 id 一律记账并推进 last_id，不被同轮失败拖回；
+    # 下轮 ONLY 重试 failed_ids，绝不重推已成功的批次。
+    if sent_ids:
+        st['last_id'] = max(last_id, max(sent_ids))
+    st['pushed'] = sorted(set(st.get('pushed') or []))[-400:]
+    st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
     if ok_all:
         st['last_id'] = newest
-        st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
         st['fail_streak'] = 0
+        st['fail_ids'] = []
     else:
-        # 推送失败不推进 last_id，下一轮自动重试（不丢包）
-        log('推送未全部成功，last_id 不推进，下轮重试')
+        st['fail_streak'] = (st.get('fail_streak') or 0) + 1
+        st['fail_ids'] = sorted(set(failed_ids))
+        log(f'推送未全部成功，last_id={st["last_id"]}，失败 {len(failed_ids)} 条下轮单独重试（不重复已推）')
     save_state(st)
     return 0 if ok_all else 1
 

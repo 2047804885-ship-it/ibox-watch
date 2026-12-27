@@ -296,8 +296,10 @@ def fmt_item(it, max_coins=8):
         badge = ('<span style="background:rgba(192,57,43,.15);color:#c0392b;'
                  'border:1px solid rgba(192,57,43,.4);border-radius:3px;'
                  'font-size:10.5px;padding:0 4px;margin-right:4px;font-weight:700">⚡分区调整</span>')
+    # 标题标黄前缀：提醒用户这是与持仓相关的公告
+    title_prefix = '<span style="background:#FFFF00;color:#000;font-weight:bold">⚠️ 您的持仓</span> · '
     lines = [f'<p style="margin:8px 0 3px">{badge}<b style="color:{color}">{icon} [{it["cat"]}]</b> '
-             f'<b>{H.escape(t[:80])}</b></p>']
+             f'<b>{H.escape(title_prefix + t[:80])}</b></p>']
 
     def seg_tag(c):
         parts = []

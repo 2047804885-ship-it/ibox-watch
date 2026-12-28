@@ -527,7 +527,7 @@ def main():
         return 0
 
     # 去重保障：pushed 集合 + last_id 双重校验，杜绝并发/回退导致的重复推送
-    pushed_set = set(st.get('pushed') or [])
+    pushed_set = set(st.get('pushed') or []) | set(st.get('seen_ids') or [])
     fresh = [x for x in lst if (x.get('id') or 0) > last_id
              and (x.get('id') or 0) not in pushed_set]
     fresh.sort(key=lambda x: x.get('id') or 0)
@@ -645,6 +645,7 @@ def main():
     if sent_ids:
         st['last_id'] = max(last_id, max(sent_ids))
     st['pushed'] = sorted(set(st.get('pushed') or []))[-400:]
+    st['seen_ids'] = st['pushed'][-200:]  # 与 Vercel 版共享去重集合
     st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
     if ok_all:
         st['last_id'] = newest

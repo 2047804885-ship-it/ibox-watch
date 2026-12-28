@@ -273,11 +273,46 @@ def is_structural(it):
     return ('分区' in t or '板块' in t) and any(k in t for k in STRUCT_KW)
 
 
+# ===== 持仓告警（12-27 用户要求：标题标黄 + 持续提醒，避免错过活动归零）=====
+HOLD_FILE = os.path.join(BASE, 'holdings.json')
+HOLDINGS = []
+HOLDINGS_NORM = set()
+
+def _norm(s):
+    return re.sub(r'[\s\-_·&！!？?]', '', (s or '').lower())
+
+def load_holdings():
+    global HOLDINGS, HOLDINGS_NORM
+    try:
+        d = json.load(open(HOLD_FILE, encoding='utf-8'))
+        HOLDINGS = d.get('names') or []
+        HOLDINGS_NORM = set(_norm(x) for x in HOLDINGS if _norm(x))
+        log(f'持仓清单加载 {len(HOLDINGS)} 项')
+    except Exception as e:
+        log(f'持仓清单加载失败: {e}')
+        HOLDINGS, HOLDINGS_NORM = [], set()
+
+def hit_holdings(it):
+    """返回本条公告命中的持仓藏品名（精确包含 + 归一化双向匹配）"""
+    if not HOLDINGS_NORM:
+        return []
+    blob = ' '.join([it.get('title') or ''] + list(it.get('targets') or [])
+                    + list(it.get('materials') or []) + list(it.get('coins') or []))
+    nb = _norm(blob)
+    return [h for h in HOLDINGS if _norm(h) and _norm(h) in nb]
+
+def hold_badge(it):
+    hits = hit_holdings(it)
+    if not hits:
+        return ''
+    return ('<span style="background:#FFFF00;color:#000;font-weight:bold;'
+            'font-size:13px;padding:2px 6px;margin-right:6px;border:1px solid #c0392b">'
+            '⚠️ 持仓告警：' + H.escape('、'.join(hits[:4])) + '</span>')
+
 def in_pool(it):
-    """全量监控：iBox 活动市场所有区域都推。
-    12-04 起官方只保留 收官之战 / 潜力 / 后续活动区 三区，
-    其下集合（疯狂的水果&小羊、金月、BoBo新世界、懂球帝…）全部覆盖。"""
-    return True
+    """12-27 起改为持仓导向：只推命中持仓藏品的公告（含涉及持仓的寄售公告）。
+    解决用户「信息太多处理不过来 + 推的合成不是持仓、活动结束归零」的问题。"""
+    return bool(hit_holdings(it))
 
 
 def pool_coins(it):
@@ -296,10 +331,10 @@ def fmt_item(it, max_coins=8):
         badge = ('<span style="background:rgba(192,57,43,.15);color:#c0392b;'
                  'border:1px solid rgba(192,57,43,.4);border-radius:3px;'
                  'font-size:10.5px;padding:0 4px;margin-right:4px;font-weight:700">⚡分区调整</span>')
-    # 标题标黄前缀：提醒用户这是与持仓相关的公告
-    title_prefix = '<span style="background:#FFFF00;color:#000;font-weight:bold">⚠️ 您的持仓</span> · '
-    lines = [f'<p style="margin:8px 0 3px">{badge}<b style="color:{color}">{icon} [{it["cat"]}]</b> '
-             f'<b>{H.escape(title_prefix + t[:80])}</b></p>']
+    # 持仓命中才标黄告警（避免非持仓公告刷屏干扰）
+    hb = hold_badge(it)
+    lines = [f'<p style="margin:8px 0 3px">{hb}{badge}<b style="color:{color}">{icon} [{it["cat"]}]</b> '
+             f'<b>{H.escape(t[:80])}</b></p>']
 
     def seg_tag(c):
         parts = []
@@ -449,6 +484,7 @@ def main():
     load_zone()
     load_watch()
     load_pool()
+    load_holdings()
     st = load_state()
 
     if mode == '--test':
@@ -514,7 +550,7 @@ def main():
     # 全量监控：所有区域（收官之战 / 潜力 / 后续活动区）的公告都推
     before = len(items)
     items = [x for x in items if in_pool(x)]
-    log(f'全区域：{before} → {len(items)} 条（不过滤）')
+    log(f'持仓过滤：{before} → {len(items)} 条（仅命中持仓）')
     if not items:
         st['last_id'] = newest
         st['last_ok'] = datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')
@@ -531,6 +567,50 @@ def main():
         return 3
     items.sort(key=prio)
 
+    # ===== 持仓告警与持续提醒（12-27 用户要求）=====
+    # items 已被 in_pool 收敛为「命中持仓」的公告（含寄售）。
+    # 每条推送标题标黄 + summary 标 ⚠️持仓；活动期内每 3 小时持续提醒一次，最多 4 次。
+    hold_names = sorted(set(n for it in items for n in hit_holdings(it)))
+    now_ts = int(time.time())
+    remind_map = st.setdefault('hold_remind', {})  # {id: [已提醒次数, 上次提醒时间戳]}
+
+    if hold_names:
+        log(f'本轮持仓命中：{"、".join(hold_names[:10])}')
+
+    due = []
+    for rid, rec in list(remind_map.items()):
+        # rec = [已提醒次数, 上次提醒时间戳, 标题, 命中持仓名]
+        cnt, ts = rec[0], rec[1]
+        if cnt < 4 and (now_ts - ts) >= 3 * 3600:
+            due.append((rid, rec))
+    if due:
+        hn = sorted(set(n for _, rec in due for n in (rec[3] if len(rec) > 3 else [])))
+        lines = ['<div style="font-family:sans-serif;border:2px solid #c0392b;padding:8px">',
+                 '<h3 style="margin:0 0 6px;background:#FFFF00;color:#000;font-size:15px">'
+                 '⏰ 持续提醒 · 持仓藏品活动仍在进行</h3>',
+                 '<p style="color:#c0392b;font-size:13px"><b>'
+                 + H.escape('、'.join(hn[:8])) + '</b></p>']
+        for rid, rec in due[:6]:
+            ttl = rec[2] if len(rec) > 2 else rid
+            lines.append(f'<p style="margin:4px 0;font-size:13px">• {H.escape(ttl[:90])}</p>')
+        lines.append('</div>')
+        ok, msg = push(''.join(lines), '⏰持续提醒：' + '、'.join(hn[:3]), token, uid)
+        if ok:
+            for rid, rec in due:
+                remind_map[rid] = [min(rec[0] + 1, 4), now_ts] + list(rec[2:])
+            log(f'持仓持续提醒推送成功 {len(due)} 条')
+        else:
+            log(f'持仓持续提醒失败: {msg}')
+        time.sleep(1.5)
+    remind_map = {k: v for k, v in remind_map.items() if now_ts - v[1] < 48 * 3600}
+    st['hold_remind'] = remind_map
+    # 成功推送后登记提醒时间（供后续持续提醒）
+    for it in items:
+        rid = str(it['id'])
+        rec = remind_map.get(rid, [0, 0, '', []])
+        remind_map[rid] = [min(rec[0] + 1, 4), now_ts, it['title'], hit_holdings(it)]
+    st['hold_remind'] = remind_map
+
     # 分批推送，每批最多 6 条，保证不截断
     BATCH = 6
     ok_all = True
@@ -538,14 +618,17 @@ def main():
     failed_ids = []    # 本轮推送失败的 id，下轮只重试这些
     for i in range(0, len(items), BATCH):
         chunk = items[i:i + BATCH]
+        ch_hits = sorted(set(n for it in chunk for n in hit_holdings(it)))
         head = (f'<div style="font-family:sans-serif"><h3 style="color:#c0392b;margin:0 0 6px">'
+                f'{"⚠️ 持仓命中 " + H.escape("、".join(ch_hits[:3])) + " · " if ch_hits else ""}'
                 f'🔔 iBox 新公告 {len(items)} 条'
                 f'{"（" + str(i // BATCH + 1) + "/" + str((len(items) - 1) // BATCH + 1) + "）" if len(items) > BATCH else ""}'
                 f'</h3>')
         body = ''.join(fmt_item(it) for it in chunk)
         tail = (f'<p style="color:#aaa;font-size:11px;margin-top:10px">'
                 f'{datetime.now(CST).strftime("%m-%d %H:%M")} · 公告原文见 announcement.ibox.art</p></div>')
-        ok, msg = push(head + body + tail, f'iBox 新公告 {len(items)} 条', token, uid)
+        summary = (('⚠️持仓：' + '、'.join(ch_hits[:3]) + ' · ') if ch_hits else '') + f'iBox 新公告 {len(items)} 条'
+        ok, msg = push(head + body + tail, summary, token, uid)
         if ok:
             batch_ids = [it['id'] for it in chunk]
             sent_ids += batch_ids

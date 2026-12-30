@@ -1,6 +1,6 @@
 {
-  "updated": "2026-12-27",
-  "note": "从用户两个 iBox 账号持仓截图 OCR 提取；用于公告命中标黄与持续提醒",
+  "updated": "2026-12-30",
+  "note": "从用户两个 iBox 账号持仓截图 OCR 提取并人工复核；用于公告命中标黄与持续提醒",
   "accounts": {
     "账号1": [
       "狗蛋?-绑",
@@ -28,6 +28,26 @@
       "凤羽日限福袋",
       "初见小竹熊Ⅱ"
     ]
+  },
+  "kind": {
+    "狗蛋?-绑": "collection",
+    "BoBo-羊帆远航": "collection",
+    "300凤羽兑换卡": "voucher",
+    "小羊大镖客": "collection",
+    "收官·并": "collection",
+    "SorrySorry碎片": "collection",
+    "武王&纣王": "collection",
+    "BoBo-点灯": "collection",
+    "魅的爪击": "collection",
+    "小羊&赛博龙": "collection",
+    "SorrySorry缤纷卡": "collection",
+    "BoBo-晨曦唤光者": "collection",
+    "BoBo-搭个伙": "collection",
+    "BoBo-梦想起飞": "collection",
+    "Sorry Sorry": "collection",
+    "新-黑熊精": "collection",
+    "凤羽日限福袋": "voucher",
+    "初见小竹熊": "collection"
   },
   "names": [
     "BoBo-羊帆远航",
